@@ -18,22 +18,21 @@ body {
   background-color: black;
 }
 
-/* Ajuste de viewport para móviles modernos (evita problemas de 100vh con barras del navegador) */
-@supports (height: 100dvh) {
-  .feed-container {
-    height: 95dvh;
-  }
+/* Una sola altura para el feed y sus slides: evita desajustes en el scroll infinito. */
+:root {
+  --feed-height: 95vh;
+}
 
-  .slide {
-    height: 95dvh;
-    min-height: 100dvh;
+@supports (height: 100dvh) {
+  :root {
+    --feed-height: 95dvh;
   }
 }
 
 /* Contenedor del feed tipo TikTok */
 .feed-container {
   max-width: 430px;
-  height: 95vh;
+  height: var(--feed-height);
   margin: 0 auto;
   overflow-y: scroll;
   overflow-x: hidden;
@@ -49,8 +48,8 @@ body {
 
 /* Cada slide */
 .slide {
-  height: 95vh;
-  min-height: 95vh;
+  height: var(--feed-height);
+  min-height: var(--feed-height);
   width: 100%;
   scroll-snap-align: start;
   scroll-snap-stop: always;
