@@ -153,6 +153,7 @@ const loopSlides = [...slidesData, ...slidesData, ...slidesData];
     const feed = document.getElementById('feed');
     const btnGrid = document.getElementById('btn-grid');
     const gridModal = document.getElementById('grid-modal');
+    const gridContent = gridModal?.querySelector('.grid-modal__content');
     const btnLike = document.getElementById('btn-like');
     const btnComment = document.getElementById('btn-comment');
     const btnShare = document.getElementById('btn-share');
@@ -160,6 +161,7 @@ const loopSlides = [...slidesData, ...slidesData, ...slidesData];
     let currentTitle = '';
     let currentPrice = '';
     let activeVideo = /** @type {any} */ (null);
+    let gridVideoObserver = null;
     const isiOS =
       /iPad|iPhone|iPod/.test(navigator.userAgent) ||
       (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -193,56 +195,97 @@ const loopSlides = [...slidesData, ...slidesData, ...slidesData];
       overlay.classList.remove('slide__sound-overlay--unmuted');
     };
 
+    const loadGridVideo = (videoEl) => {
+      if (!videoEl || videoEl.dataset?.gridLoaded === 'true') return;
+
+      const src = videoEl.dataset?.videoSrc;
+      if (!src) return;
+
+      videoEl.dataset.gridLoaded = 'true';
+      videoEl.src = src;
+      videoEl.preload = 'metadata';
+
+      const ensureFirstFrame = () => {
+        try {
+          if (Number.isFinite(videoEl.duration) && videoEl.duration > 0) {
+            const t = Math.min(0.05, Math.max(0, videoEl.duration * 0.001));
+            if (!Number.isNaN(t)) videoEl.currentTime = t;
+          } else {
+            videoEl.currentTime = 0.01;
+          }
+        } catch {
+          // no-op
+        }
+
+        try {
+          videoEl.pause();
+        } catch {
+          // no-op
+        }
+      };
+
+      const onLoaded = () => {
+        ensureFirstFrame();
+        videoEl.removeEventListener('loadeddata', onLoaded);
+      };
+
+      videoEl.addEventListener('loadeddata', onLoaded);
+      try {
+        videoEl.load();
+      } catch {
+        // no-op
+      }
+
+      if (videoEl.readyState >= 2) {
+        ensureFirstFrame();
+        videoEl.removeEventListener('loadeddata', onLoaded);
+      }
+    };
+
+    const observeGridVideos = () => {
+      if (!gridModal) return;
+
+      const gridVideos = gridModal.querySelectorAll('video[data-grid-video]');
+
+      if (!gridVideoObserver && 'IntersectionObserver' in window) {
+        gridVideoObserver = new IntersectionObserver(
+          (entries) => {
+            entries.forEach((entry) => {
+              if (!entry.isIntersecting) return;
+              loadGridVideo(entry.target);
+              gridVideoObserver?.unobserve(entry.target);
+            });
+          },
+          {
+            root: gridContent,
+            rootMargin: '400px 0px',
+            threshold: 0.01,
+          }
+        );
+      }
+
+      gridVideos.forEach((videoEl) => {
+        if (videoEl.dataset?.gridLoaded === 'true') return;
+
+        if (gridVideoObserver) {
+          gridVideoObserver.observe(videoEl);
+        } else {
+          // Fallback para navegadores sin IntersectionObserver:
+          // carga solo las primeras miniaturas, no todo el menú.
+          const firstVideos = Array.from(gridVideos).slice(0, 12);
+          if (firstVideos.includes(videoEl)) loadGridVideo(videoEl);
+        }
+      });
+    };
+
     const openGrid = () => {
       if (!gridModal) return;
       gridModal.classList.add('grid-modal--open');
       gridModal.setAttribute('aria-hidden', 'false');
       document.body.classList.add('no-scroll');
 
-      // Previsualización estática para videos: cargamos metadata y mostramos 1er frame.
-      const gridVideos = gridModal.querySelectorAll('video[data-grid-video]');
-      gridVideos.forEach((videoEl) => {
-        const src = videoEl?.dataset?.videoSrc;
-        if (!src) return;
-
-        if (!videoEl.getAttribute('src')) {
-          videoEl.src = src;
-          try {
-            videoEl.load();
-          } catch {
-            // no-op
-          }
-        }
-
-        const ensureFirstFrame = () => {
-          try {
-            if (Number.isFinite(videoEl.duration) && videoEl.duration > 0) {
-              const t = Math.min(0.05, Math.max(0, (videoEl.duration ?? 0) * 0.001));
-              if (!Number.isNaN(t)) videoEl.currentTime = t;
-            } else {
-              videoEl.currentTime = 0.01;
-            }
-          } catch {
-            // no-op
-          }
-
-          try {
-            videoEl.pause();
-          } catch {
-            // no-op
-          }
-        };
-
-        if (videoEl.readyState >= 2) {
-          ensureFirstFrame();
-        } else {
-          const onLoaded = () => {
-            ensureFirstFrame();
-            videoEl.removeEventListener('loadeddata', onLoaded);
-          };
-          videoEl.addEventListener('loadeddata', onLoaded);
-        }
-      });
+      // Carga progresiva: solo videos visibles o próximos al viewport del modal.
+      observeGridVideos();
     };
 
     const closeGrid = () => {
@@ -586,13 +629,23 @@ const loopSlides = [...slidesData, ...slidesData, ...slidesData];
       // reajustamos scrollTop restando una "vuelta", de forma que
       // visualmente se mantiene en el mismo contenido.
       const uniqueCount = slides.length / 3;
+      const getCycleHeight = () => {
+        const firstSlide = feed.querySelector('[data-slide]');
+        const slideHeight = firstSlide?.getBoundingClientRect?.().height;
+        return slideHeight ? slideHeight * uniqueCount : feed.clientHeight * uniqueCount;
+      };
+
+      let cycleHeight = getCycleHeight();
       let isAdjusting = false;
+
+      window.addEventListener('resize', () => {
+        cycleHeight = getCycleHeight();
+      });
 
       feed.addEventListener('scroll', () => {
         if (!uniqueCount || isAdjusting) return;
 
         const current = feed.scrollTop;
-        const cycleHeight = feed.clientHeight * uniqueCount;
 
         // Si por cualquier razón aún no tenemos altura, salimos.
         if (!cycleHeight) return;
@@ -614,9 +667,5 @@ const loopSlides = [...slidesData, ...slidesData, ...slidesData];
     position: relative;
     max-width: 430px;
     margin: 0 auto;
-    /* quita estas dos líneas problemáticas:
-       min-height: 100vh;
-       height: 100vh;
-    */
   }
 </style>
